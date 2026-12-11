@@ -124,7 +124,7 @@ Do this once, in the AWS account that will own your Kiro subscriptions. It can b
 1. **Enable IAM Identity Center.** AWS console → IAM Identity Center → **Enable**, in the Region you chose above. Use an **organization instance** (AWS Organizations) if possible. An account instance cannot be upgraded to an organization instance later; it must be deleted and recreated.
 2. **Add users and groups.** Either:
    - Create them in IAM Identity Center (Users → Add user). Each user receives an email invitation to set a password. Create a group such as `kiro-users` and add the users to it, or
-   - Connect your existing identity provider (Microsoft Entra ID or Okta) as the identity source and sync users with SCIM. If you do, add its sign-in domain to the Squid allowlist (see [Operations](#operations)).
+   - Connect your existing identity provider (Microsoft Entra ID or Okta) as the identity source and sync users with SCIM. If you do, add its sign-in domain to the `kiro_domains` allowlist in `squid-proxy.yaml`.
 3. Note the **AWS access portal URL** (IAM Identity Center → Settings, for example `https://d-xxxxxxxxxx.awsapps.com/start`) and the Identity Center Region. Users need both to sign in.
 4. **Create the Kiro profile.** AWS console → search **Kiro** → switch to `us-east-1` or `eu-central-1` → **Sign up for Kiro** → review → **Enable**.
 5. **Add users to Kiro.** In the Kiro console, open **Pool and Access Management > Credit sharing**. For a prepaid pool, choose **Add seat** and buy the number of seats you need. Then choose **Add group** (or **Add user**) and select `kiro-users`. See [Credit pooling](https://kiro.dev/docs/enterprise/credit-pooling/).
@@ -133,89 +133,3 @@ Do this once, in the AWS account that will own your Kiro subscriptions. It can b
    2. Choose the organization sign-in option (IAM Identity Center).
    3. Enter the AWS access portal URL and the Identity Center Region.
    4. Complete sign-in in the browser window that opens, then return to Kiro.
-
-## Billing
-
-Kiro charges appear on your AWS bill: Billing and Cost Management → Charges by service → **Kiro**. Sources: [Credit pooling](https://kiro.dev/docs/enterprise/credit-pooling/), [Billing](https://kiro.dev/docs/enterprise/billing/), [Kiro pricing](https://kiro.dev/pricing/).
-
-New Kiro profiles use **credit pooling** by default:
-
-| Item | How it works |
-|---|---|
-| Seat | USD 20 per seat per month. Each seat adds 500 credits per month to one shared pool. |
-| Shared pool | All seated users draw from the same pool. Credits one user does not use stay available to others. |
-| Monthly credits | Renew each billing cycle. Unused monthly credits expire at the end of the cycle. |
-| Additional credits | One-time purchase when the pool needs more. Valid for one year. Used after monthly credits run out. |
-| Usage limits | Optional caps per user, per group, or for the whole profile. |
-| No overages | The pool is the spending limit. |
-| Proration | Seats bought mid-month are prorated for the first month. |
-| Prepaid or postpaid | Set by your AWS account. Shown in the purchase summary and on the Credits tab. |
-
-Credits are consumed per request, in fractions. Short prompts and simple edits use fewer credits than long, complex tasks. Some models use a credit multiplier.
-
-**Example:** 10 users with 10 seats cost USD 200 per month and share 5,000 credits.
-
-**Total monthly cost** = Kiro seats + proxy (about USD 10 to 12, plus data transfer). IAM Identity Center has no additional charge.
-
-## Operations
-
-**Shell on the instance** (no SSH key needed). Use the `SSMConnect` command from the stack outputs:
-
-```bash
-aws ssm start-session --target <instance-id> --region ap-southeast-1
-```
-
-**View proxy logs** (on the instance):
-
-```bash
-sudo tail -f /var/log/squid/access.log
-```
-
-`TCP_TUNNEL/200` means a request was forwarded. `TCP_DENIED/403` means the destination domain is not allowed.
-
-**Change an office IP:** update the stack with the new parameter value.
-
-```bash
-aws cloudformation deploy --template-file squid-proxy.yaml --stack-name kiro-proxy \
-  --parameter-overrides OfficeIPHK=<NEW_IP>/32 OfficeIPShanghai=<SH_IP>/32 CreateBPAExclusion=false \
-  --capabilities CAPABILITY_IAM --region ap-southeast-1
-```
-
-**Allow another domain** (for example your external IdP): edit `/etc/squid/squid.conf` on the instance, add the domain to a `kiro_domains` line, then run `sudo systemctl reload squid`. To keep the change for future deployments, add it to the same section in `squid-proxy.yaml`.
-
-## Allowed domains
-
-Based on the [Kiro firewall documentation](https://kiro.dev/docs/privacy-and-security/firewalls/), plus domains seen while testing Kiro IDE:
-
-| Domain | Purpose |
-|---|---|
-| `.kiro.dev`, `.kiro.aws.dev` | Kiro sign-in, service, management, telemetry, updates |
-| `.amazonaws.com`, `.amazonwebservices.com` | Kiro service (`q.<region>.amazonaws.com`), OIDC, SSO, Cognito, IDE toolkit files |
-| `.signin.aws`, `.awsapps.com` | IAM Identity Center sign-in |
-| `.awswaf.com`, `.shortbread.aws.dev` | CAPTCHA for GitHub sign-in, cookie consent |
-| `.stripe.com` | Billing for individual plans (not needed with IAM Identity Center) |
-| `open-vsx.org`, `openvsx.eclipsecontent.org` | Extensions |
-| `github.com`, `api.github.com`, `raw.githubusercontent.com` | Powers / MCP |
-| `ide-toolkits.app-composer.aws.dev` | AWS Toolkit extension |
-
-## Troubleshooting
-
-| Symptom | Likely cause | Fix |
-|---|---|---|
-| `kiro: 000`, or Kiro shows `requestTimeout` / no models | The PC's public IP is not allowed (working from home, mobile hotspot, or the office IP changed) | Check https://checkip.amazonaws.com on that PC and update the office IP parameter |
-| All connections time out, even from the office | VPC Block Public Access is on | Redeploy with `CreateBPAExclusion=true` (step 1) |
-| Stack fails on `SquidInstance` with a timeout | The instance cannot reach the internet to install Squid | Usually VPC Block Public Access. See step 1 |
-| A Kiro feature fails but chat works | A domain is blocked | Look for `TCP_DENIED` in the access log and add the domain |
-| The sign-in page does not open | The browser cannot reach sign-in pages directly | See the Sign-in note in step 5 |
-
-## Clean up
-
-```bash
-aws cloudformation delete-stack --stack-name kiro-proxy --region ap-southeast-1
-```
-
-This deletes every resource the stack created, including the Elastic IP and the VPC Block Public Access exclusion.
-
-## Credits
-
-Based on [heichow/kiro-proxy-squid](https://github.com/heichow/kiro-proxy-squid). Changes in this version: separate parameters for two office IPs, a domain allowlist in Squid, an optional VPC Block Public Access exclusion, and a creation signal so the stack completes only after Squid is ready.
