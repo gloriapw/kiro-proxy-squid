@@ -30,7 +30,7 @@ Office PC (HK / Shanghai) ──► Squid on EC2, ap-southeast-1 (port 3128) ─
 
 1. An AWS account in the global AWS regions (not AWS China), with permissions for CloudFormation, EC2, VPC and IAM.
 2. The fixed public egress IP of each office. From a PC in each office, open https://checkip.amazonaws.com.
-3. Kiro users set up in your Kiro profile (IAM Identity Center or an external IdP). See [Kiro Enterprise onboarding](https://kiro.dev/docs/enterprise/getting-started/).
+3. Kiro users set up in a Kiro profile. See [Set up Kiro users with IAM Identity Center](#set-up-kiro-users-with-iam-identity-center) below.
 
 ## Step 1. Check VPC Block Public Access
 
@@ -107,6 +107,55 @@ setx HTTPS_PROXY http://<EIP>:3128
 ```
 
 **Sign-in.** Kiro sign-in opens your default web browser, and browser traffic does not use the Kiro proxy setting ([Kiro firewall documentation](https://kiro.dev/docs/privacy-and-security/firewalls/)). The browser must be able to reach the sign-in pages directly, for example `app.kiro.dev` and your IAM Identity Center portal (`<your-directory>.awsapps.com`). Test sign-in from each office before rolling out.
+
+## Set up Kiro users with IAM Identity Center
+
+Do this once, in the AWS account that will own your Kiro subscriptions. It can be the same account as the proxy. Sources: [Kiro Enterprise onboarding](https://kiro.dev/docs/enterprise/getting-started/), [Subscribe your team](https://kiro.dev/docs/enterprise/subscribe/), [Supported Regions](https://kiro.dev/docs/enterprise/supported-regions/).
+
+### Choose the Regions
+
+| Item | Recommended | Notes |
+|---|---|---|
+| IAM Identity Center instance | `ap-southeast-1` (Singapore) or `us-east-1` | Must be a Region Kiro supports for identities. **Asia Pacific (Hong Kong) `ap-east-1` is not supported.** |
+| Kiro profile | `us-east-1` (N. Virginia) or `eu-central-1` (Frankfurt) | Only these two commercial Regions. Your Kiro data is stored and inference runs here. |
+
+### Steps
+
+1. **Enable IAM Identity Center.** AWS console → IAM Identity Center → **Enable**, in the Region you chose above. Use an **organization instance** (AWS Organizations) if possible. An account instance cannot be upgraded to an organization instance later; it must be deleted and recreated.
+2. **Add users and groups.** Either:
+   - Create them in IAM Identity Center (Users → Add user). Each user receives an email invitation to set a password. Create a group such as `kiro-users` and add the users to it, or
+   - Connect your existing identity provider (Microsoft Entra ID or Okta) as the identity source and sync users with SCIM. If you do, add its sign-in domain to the Squid allowlist (see [Operations](#operations)).
+3. Note the **AWS access portal URL** (IAM Identity Center → Settings, for example `https://d-xxxxxxxxxx.awsapps.com/start`) and the Identity Center Region. Users need both to sign in.
+4. **Create the Kiro profile.** AWS console → search **Kiro** → switch to `us-east-1` or `eu-central-1` → **Sign up for Kiro** → review → **Enable**.
+5. **Add users to Kiro.** In the Kiro console, open **Pool and Access Management > Credit sharing**. For a prepaid pool, choose **Add seat** and buy the number of seats you need. Then choose **Add group** (or **Add user**) and select `kiro-users`. See [Credit pooling](https://kiro.dev/docs/enterprise/credit-pooling/).
+6. **Sign in from Kiro.** On each PC:
+   1. Configure the proxy (step 5 above) and restart Kiro.
+   2. Choose the organization sign-in option (IAM Identity Center).
+   3. Enter the AWS access portal URL and the Identity Center Region.
+   4. Complete sign-in in the browser window that opens, then return to Kiro.
+
+## Billing
+
+Kiro charges appear on your AWS bill: Billing and Cost Management → Charges by service → **Kiro**. Sources: [Credit pooling](https://kiro.dev/docs/enterprise/credit-pooling/), [Billing](https://kiro.dev/docs/enterprise/billing/), [Kiro pricing](https://kiro.dev/pricing/).
+
+New Kiro profiles use **credit pooling** by default:
+
+| Item | How it works |
+|---|---|
+| Seat | USD 20 per seat per month. Each seat adds 500 credits per month to one shared pool. |
+| Shared pool | All seated users draw from the same pool. Credits one user does not use stay available to others. |
+| Monthly credits | Renew each billing cycle. Unused monthly credits expire at the end of the cycle. |
+| Additional credits | One-time purchase when the pool needs more. Valid for one year. Used after monthly credits run out. |
+| Usage limits | Optional caps per user, per group, or for the whole profile. |
+| No overages | The pool is the spending limit. |
+| Proration | Seats bought mid-month are prorated for the first month. |
+| Prepaid or postpaid | Set by your AWS account. Shown in the purchase summary and on the Credits tab. |
+
+Credits are consumed per request, in fractions. Short prompts and simple edits use fewer credits than long, complex tasks. Some models use a credit multiplier.
+
+**Example:** 10 users with 10 seats cost USD 200 per month and share 5,000 credits.
+
+**Total monthly cost** = Kiro seats + proxy (about USD 10 to 12, plus data transfer). IAM Identity Center has no additional charge.
 
 ## Operations
 
